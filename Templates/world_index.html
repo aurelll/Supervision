@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Zabbix Maps — Monde</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Logo flottant -->
+  <div class="map-logo">
+    <img src="/static/images/vossloh_logo.png" alt="Logo">
+  </div>
+
+  <!-- Carte plein écran -->
+  <div id="map"></div>
+
+  <script>
+    window.__COUNTRIES__ = {{ countries | tojson }};
+  </script>
+  <script src="/static/js/world.js"></script>
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key={{ gmaps_key }}&callback=initWorldMap"></script>
+</body>
+</html>

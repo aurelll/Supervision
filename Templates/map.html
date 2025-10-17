@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Cartes Zabbix</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="custom-header">
+    <img src="/static/vossloh_logo.png" alt="Logo" class="logo">
+    <h1>Cartes Zabbix</h1>
+</header>
+
+<main>
+    <h2>Liste des cartes disponibles :</h2>
+    <ul>
+        {% for map in maps %}
+            <li><a href="/map/{{ map.sysmapid }}">{{ map.name }} (ID: {{ map.sysmapid }})</a></li>
+        {% endfor %}
+    </ul>
+</main>
+</body>
+</html>

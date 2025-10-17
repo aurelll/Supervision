@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Carte Zabbix</title>
+  <style>
+    html, body, #map {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background-color: black;
+    }
+    .circle {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background-color: rgba(33, 150, 243, 0.6);
+      color: white;
+      font-weight: bold;
+      text-align: center;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+
+<script>
+  const locations = {{ locations_json | safe }};
+  const bounds = {{ bounds_json | safe }};
+  const lines = {{ lines_json | safe }};
+
+  function initMap() {
+    const map = new google.maps.Map(document.getElementById('map'), {
+      mapTypeId: 'hybrid',
+      disableDefaultUI: true
+    });
+
+    const mapBounds = new google.maps.LatLngBounds(
+      new google.maps.LatLng(bounds.min_lat, bounds.min_lng),
+      new google.maps.LatLng(bounds.max_lat, bounds.max_lng)
+    );
+
+    map.fitBounds(mapBounds);
+
+    // Lignes vertes
+    lines.forEach(line => {
+      new google.maps.Polyline({
+        path: [line.from, line.to],
+        geodesic: true,
+        strokeColor: line.color || '#00FF00',
+        strokeOpacity: 0.6,
+        strokeWeight: 2,
+        map: map
+      });
+    });
+
+    // Cercles dynamiques
+    locations.forEach(loc => {
+      const lat = parseFloat(loc.lat);
+      const lng = parseFloat(loc.lng);
+      const count = parseInt(loc.count);
+      const size = 20 + Math.sqrt(count) * 6;
+
+      const div = document.createElement('div');
+      div.className = 'circle';
+      div.style.width = size + 'px';
+      div.style.height = size + 'px';
+      div.innerText = count;
+
+      const overlay = new google.maps.OverlayView();
+      overlay.onAdd = function () {
+        this.getPanes().overlayLayer.appendChild(div);
+      };
+      overlay.draw = function () {
+        const point = this.getProjection().fromLatLngToDivPixel(new google.maps.LatLng(lat, lng));
+        if (point) {
+          div.style.left = point.x + 'px';
+          div.style.top = point.y + 'px';
+        }
+      };
+      overlay.onRemove = function () {
+        div.remove();
+      };
+      overlay.setMap(map);
+    });
+  }
+</script>
+
+<!-- ✅ Utilise ta vraie clé ici -->
+<script async defer
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCNUQgKMLGdDANPieePdq2_7CVUSDWDX7Q&callback=initMap">
+</script>
+</body>
+</html>

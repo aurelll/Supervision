@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supervision VM &amp; ESX</title>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    html, body {
+      margin: 0; padding: 0;
+      height: 100vh;
+      display: flex; flex-direction: column;
+      background: #000; color: #fff;
+      font-family: Arial, sans-serif;
+    }
+    .vossloh-header, .vossloh-footer { background: #555; color: #fff; }
+    .vossloh-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 20px;
+    }
+    .vossloh-header img { height: 30px; }
+    .vossloh-header h1 { margin: 0; font-size: 1.5rem; }
+    .separator { height: 4px; background: #8f8; }
+
+    .content {
+      flex: 1; overflow: hidden;
+      background: #f4f4f4; color: #333;
+      padding: 1rem; display: flex;
+    }
+    .container {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 1rem;
+    }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      display: flex; flex-direction: column;
+      padding: 1rem; overflow: hidden;
+    }
+    h2 { margin-top: 0; font-size: 1.25rem; }
+
+    .chart-container {
+      flex: 1; min-height: 0;
+      display: flex; justify-content: center; align-items: center;
+    }
+    .esx-row {
+      display: flex; gap: 1rem;
+      flex: 1; min-height: 0;
+    }
+    .esx-row .chart-container { flex: 1; }
+
+    .avg-container { margin-top: 1rem; }
+    .avg-label {
+      font-size: 1rem; font-weight: bold; margin-bottom: 0.5rem; color: #333;
+    }
+    .avg-bar {
+      position: relative;
+      background: #ddd; border-radius: 12px; height: 24px; overflow: hidden;
+    }
+    .avg-fill {
+      background: #43a047; height: 100%; width: {{ esx_avg }}%;
+    }
+    .avg-text {
+      position: absolute; top: 0; left: 50%;
+      transform: translateX(-50%);
+      font-weight: bold; line-height: 24px; color: #000;
+    }
+
+    @media (max-width: 800px) {
+      .container {
+        grid-template-columns: 1fr;
+        grid-template-rows: repeat(4, auto);
+      }
+      .esx-row { flex-direction: column; }
+    }
+    .vossloh-footer {
+      text-align: center; padding: 10px 20px; font-size: 0.9rem;
+    }
+    .vossloh-footer a {
+      color: #8f8; text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- HEADER -->
+  <div class="vossloh-header">
+    <img src="/static/vossloh_logo.png" alt="Vossloh logo">
+    <h1>VM &amp; ESXi Hosts Overview</h1>
+  </div>
+  <div class="separator"></div>
+
+  <!-- CONTENU EN 2×2 -->
+  <div class="content">
+    <div class="container">
+
+      <!-- VM Chart disque -->
+      <div class="card">
+        <h2>VM Disk Utilization (%)</h2>
+        <div class="chart-container">
+          <canvas id="vmChart"></canvas>
+        </div>
+      </div>
+
+      <!-- ESX Charts disque + Moyenne -->
+      <div class="card">
+        <h2>ESXi Average Disk Usage (%)</h2>
+        <div class="esx-row">
+          <div class="chart-container">
+            <canvas id="esxBarChart"></canvas>
+          </div>
+          <div class="chart-container">
+            <canvas id="esxDonutChart"></canvas>
+          </div>
+        </div>
+        <div class="avg-container">
+          <div class="avg-label">Average Utilization:</div>
+          <div class="avg-bar">
+            <div class="avg-fill"></div>
+            <div class="avg-text">{{ esx_avg }} %</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quadrant 3: Top 10 RAM VM & ESX -->
+      <div class="card">
+        <h2>RAM – VM &amp; ESXi Hosts (%)</h2>
+        <div class="esx-row">
+          <!-- Top 10 RAM VM -->
+          <div class="chart-container">
+            <canvas id="vmRamChart"></canvas>
+          </div>
+          <!-- Top 10 RAM ESX -->
+          <div class="chart-container">
+            <canvas id="esxRamChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quadrant 4: Alertes actives -->
+      <div class="card">
+        <h2>Active Alerts</h2>
+        <div class="chart-container">
+          <canvas id="alertChart"></canvas>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="separator"></div>
+
+  <!-- FOOTER -->
+  <div class="vossloh-footer">
+    <p>© 2025 Vossloh. All rights reserved.</p>
+    <p>Dernière mise à jour : {{ now }}</p>
+    <p><a href="https://vosslohcorporate.sharepoint.com/sites/intranet/en" target="_blank">Intranet Vossloh</a></p>
+  </div>
+
+  <!-- Chart.js scripts -->
+  <script>
+    // VM disque → barres horizontales
+    const vmData= {{ vm_disks|tojson }};
+    const vmSlice = vmData.slice(0,30);
+    new Chart(document.getElementById('vmChart'), {
+      type:'bar', data:{
+        labels: vmSlice.map(d=>d.label),
+        datasets:[{
+          data: vmSlice.map(d=>d.value),
+          backgroundColor: vmSlice.map(d=>
+            d.level==='critical'?'#e53935'
+            :d.level==='warning'?'#fb8c00':'#43a047'
+          )
+        }]
+      },
+      options:{
+        indexAxis:'y', responsive:true,
+        scales:{ x:{beginAtZero:true,max:100}, y:{ticks:{autoSkip:false,font:{size:12}}} },
+        plugins:{legend:{display:false}}
+      }
+    });
+
+    // ESX disque → Top 10 bar + donut (inchangé)
+    const esxAll= {{ esx_disks|tojson }};
+    const esxTop10 = [...esxAll].sort((a,b)=>b.value-a.value).slice(0,10);
+    new Chart(document.getElementById('esxBarChart'), {
+      type:'bar', data:{
+        labels: esxTop10.map(d=>d.label),
+        datasets:[{
+          data: esxTop10.map(d=>d.value),
+          backgroundColor: esxTop10.map(d=>
+            d.value>=90?'#e53935':d.value>=70?'#fb8c00':'#43a047'
+          )
+        }]
+      },
+      options:{ indexAxis:'y', responsive:true, scales:{x:{beginAtZero:true,max:100}}, plugins:{legend:{display:false}} }
+    });
+    const rest = esxAll.slice(10), restSum = Math.round(rest.reduce((s,e)=>s+e.value,0)*10)/10;
+    const donutLabels = esxTop10.map(d=>d.label).concat(['Autres']);
+    const donutValues = esxTop10.map(d=>d.value).concat([restSum]);
+    const donutColors = esxTop10.map(d=>
+      d.value>=90?'#e53935':d.value>=70?'#fb8c00':'#43a047'
+    ).concat(['#999']);
+    new Chart(document.getElementById('esxDonutChart'), {
+      type:'doughnut', data:{
+        labels: donutLabels,
+        datasets:[{data:donutValues, backgroundColor:donutColors}]
+      },
+      options:{
+        responsive:true,
+        plugins:{legend:{position:'bottom',align:'start',labels:{boxWidth:12,font:{size:10}}}}
+      }
+    });
+
+    // ——— Quadrant 3 : RAM Top 10 VM & ESX ———
+    const vmMem = {{ vm_memory|tojson }};
+    new Chart(document.getElementById('vmRamChart'), {
+      type:'bar', data:{
+        labels: vmMem.map(d=>d.label),
+        datasets:[{
+          data: vmMem.map(d=>d.value),
+          backgroundColor: '#2196f3'
+        }]
+      },
+      options:{
+        indexAxis:'y', responsive:true,
+        scales:{ x:{beginAtZero:true,max:100}}, plugins:{legend:{display:false}}
+      }
+    });
+
+    const esxMem = {{ esx_memory|tojson }};
+    new Chart(document.getElementById('esxRamChart'), {
+      type:'bar', data:{
+        labels: esxMem.map(d=>d.label),
+        datasets:[{
+          data: esxMem.map(d=>d.value),
+          backgroundColor: '#ff5722'
+        }]
+      },
+      options:{
+        indexAxis:'y', responsive:true,
+        scales:{ x:{beginAtZero:true,max:100}}, plugins:{legend:{display:false}}
+      }
+    });
+
+    // Alertes actives → pie
+    const alertLabels = {{ alert_labels|tojson }};
+    const alertVals   = {{ alert_values|tojson }};
+    new Chart(document.getElementById('alertChart'), {
+      type:'pie', data:{
+        labels: alertLabels,
+        datasets:[{
+          data: alertVals,
+          backgroundColor:['#f44336','#ff9800','#ffc107','#4caf50','#2196f3','#9c27b0']
+        }]
+      },
+      options:{
+        responsive:true,
+        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:10}}}}
+      }
+    });
+  </script>
+</body>
+</html>

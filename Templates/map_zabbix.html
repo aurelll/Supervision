@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Carte Zabbix</title>
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background-color: #111;
+    }
+    #map {
+      height: 100vh;
+      width: 100%;
+      display: block;
+    }
+    .circle {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background-color: rgba(33, 150, 243, 0.6);
+      color: white;
+      font-weight: bold;
+      text-align: center;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    #alertSnack {
+      display: none;
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.8);
+      color: white;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 16px;
+      z-index: 999;
+      text-align: center;
+    }
+    #alertHeader { font-weight: bold; margin-bottom: 6px; }
+    #alertHosts { font-weight: normal; }
+    #vosslohLogo {
+      position: absolute; top: 10px; left: 10px; height: 40px; z-index: 2000;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <img id="vosslohLogo"
+       src="{{ url_for('static', path='images/vossloh_logo.png') }}"
+       alt="Vossloh Logo">
+
+  <div id="map"></div>
+
+  <div id="alertSnack">
+    <div id="alertHeader">⚠️ SECURITY ALERTS ⚠️</div>
+    <div id="alertHosts"></div>
+  </div>
+
+  <script>
+    const locations  = {{ locations_json | safe }};
+    const bounds     = {{ bounds_json | safe }};
+    const lines      = {{ lines_json | safe }};
+    const hostNames  = {{ host_names_json | safe }};
+    const hostCoords = {{ host_coords_json | safe }};
+
+    const SERBIA_DEFAULT_BOUNDS = {
+      min_lat: 41.85, max_lat: 46.20,
+      min_lng: 18.80, max_lng: 23.05
+    };
+
+    function isValidNumber(n) { return typeof n === 'number' && isFinite(n); }
+    function validBounds(b) {
+      return b && isValidNumber(b.min_lat) && isValidNumber(b.max_lat)
+             && isValidNumber(b.min_lng) && isValidNumber(b.max_lng)
+             && b.max_lat > b.min_lat && b.max_lng > b.min_lng;
+    }
+
+    function initMap() {
+      const map = new google.maps.Map(document.getElementById('map'), {
+        mapTypeId: 'hybrid',
+        disableDefaultUI: true
+      });
+
+      // Bounds
+      const chosenBounds = validBounds(bounds) ? bounds : SERBIA_DEFAULT_BOUNDS;
+      const sw = new google.maps.LatLng(chosenBounds.min_lat, chosenBounds.min_lng);
+      const ne = new google.maps.LatLng(chosenBounds.max_lat, chosenBounds.max_lng);
+      const mapBounds = new google.maps.LatLngBounds(sw, ne);
+      map.fitBounds(mapBounds);
+
+      google.maps.event.addListenerOnce(map, 'idle', () => {
+        if (map.getZoom() > 12) map.setZoom(8);
+      });
+
+      // 1) Lignes: on dessine vert (0) -> orange (1) -> rouge (2)
+      if (Array.isArray(lines) && lines.length) {
+        lines.sort((a, b) => (a.prio || 0) - (b.prio || 0));
+        lines.forEach(line => {
+          const from = new google.maps.LatLng(+line.from.lat, +line.from.lng);
+          const to   = new google.maps.LatLng(+line.to.lat, +line.to.lng);
+          new google.maps.Polyline({
+            path: [from, to],
+            geodesic: true,
+            strokeColor: line.color || '#00FF00',
+            strokeOpacity: 0.85,
+            strokeWeight: (line.weight || 2),
+            zIndex: 1000 + (line.prio || 0),
+            map
+          });
+        });
+      } else {
+        console.warn("Aucune ligne à dessiner.");
+      }
+
+      // 2) Cercles: bordure selon sévérité max du cluster (loc.max_sev)
+      const overlays = [];
+      function drawCircles() {
+        overlays.forEach(o => o.setMap(null));
+        overlays.length = 0;
+
+        (locations || []).forEach(loc => {
+          const lat = parseFloat(loc.lat);
+          const lng = parseFloat(loc.lng);
+          if (!isFinite(lat) || !isFinite(lng)) return;
+
+          const count = parseInt(loc.count || 0);
+          const size = 20 + Math.sqrt(Math.max(1, count)) * 6;
+
+          const div = document.createElement('div');
+          div.className = 'circle';
+          div.style.width = size + 'px';
+          div.style.height = size + 'px';
+          div.innerText = count;
+
+          // Bordure en fonction du pire état du cluster
+          const maxSev = Number(loc.max_sev) || 0;   // fourni par backend
+          if (maxSev >= 4) {
+            div.style.border = '2px solid #FF0000';
+          } else if (maxSev >= 3) {
+            div.style.border = '2px solid #FFA500';
+          } else {
+            div.style.border = '2px solid rgba(255,255,255,0)';
+          }
+
+          const overlay = new google.maps.OverlayView();
+          overlay.onAdd = function () {
+            this.getPanes().overlayLayer.appendChild(div);
+          };
+          overlay.draw = function () {
+            const proj = this.getProjection();
+            if (!proj) return;
+            const point = proj.fromLatLngToDivPixel(new google.maps.LatLng(lat, lng));
+            if (point) {
+              div.style.left = point.x + 'px';
+              div.style.top = point.y + 'px';
+            }
+          };
+          overlay.onRemove = function () { div.remove(); };
+          overlay.setMap(map);
+          overlays.push(overlay);
+        });
+      }
+      drawCircles();
+
+      google.maps.event.addListener(map, 'idle', () => overlays.forEach(o => o.draw && o.draw()));
+      window.addEventListener('resize', () => {
+        map.fitBounds(mapBounds);
+        overlays.forEach(o => o.draw && o.draw());
+      });
+
+      // 3) Snack-bar: noms des hôtes non verts
+      const alertHosts = [];
+      (lines || []).forEach(l => {
+        if (l.color && l.color !== '#00FF00') {
+          for (let hid in hostCoords) {
+            const hc = hostCoords[hid];
+            if (hc && hc.lat === l.to.lat && hc.lng === l.to.lng) {
+              alertHosts.push(hostNames[hid] || hid);
+              break;
+            }
+          }
+        }
+      });
+      if (alertHosts.length) {
+        const snack = document.getElementById('alertSnack');
+        const hostsDiv = document.getElementById('alertHosts');
+        hostsDiv.innerText = [...new Set(alertHosts)].join(', ');
+        snack.style.display = 'block';
+        setTimeout(() => snack.style.display = 'none', 5000);
+      }
+    }
+  </script>
+
+  <script async defer
+    src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCNUQgKMLGdDANPieePdq2_7CVUSDWDX7Q&callback=initMap">
+  </script>
+</body>
+</html>

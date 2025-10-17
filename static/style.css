@@ -1,0 +1,60 @@
+/* ===================== PAGE MONDE — FULLSCREEN SATELLITE ===================== */
+/* Ce fichier est pensé pour ta page monde (world_index.html). 
+   Il met la carte en plein écran, sans bord ni marge, avec le logo en overlay. */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  width: 100vw;
+  background: #000;                /* noir pendant le chargement de l’imagerie */
+  overflow: hidden;                /* pas de scroll, comme sur ton screen */
+  font-family: Arial, sans-serif;
+}
+
+/* Carte bord à bord, aucun arrondi, aucun cadre */
+#map {
+  position: fixed;
+  inset: 0;                        /* top/right/bottom/left = 0 */
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+
+/* Logo posé en haut-gauche (pas de fond gris dégueu) */
+.map-logo {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 1000;
+  pointer-events: none;            /* ne bloque pas les clics sur la carte */
+}
+.map-logo img {
+  height: 46px;                    /* ajuste si besoin */
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.75));
+}
+
+/* Labels (markers) lisibles sur imagerie satellite */
+.gmap-country-label {
+  font-weight: 600;
+  letter-spacing: .2px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0,0,0,.7);
+  font-size: 12px;
+}
+
+/* On ne veut AUCUN hint/bandeau sur la page monde */
+.map-hint { display: none !important; }
+
+/* Optionnel: allège l’UI Google pour coller au screen */
+.gm-style-cc { display: none !important; }   /* cache “Keyboard shortcuts / Terms” (si tu veux le garder, commente) */
+.gm-bundled-control, .gmnoprint img { image-rendering: auto; }
+
+/* Tu peux forcer un curseur main sur les features cliquables (au cas où) */
+.gmap-country { cursor: pointer; }
+
+/* Sécurité: tout autre contenu éventuel est caché pour éviter les marges parasites */
+header, main, footer { display: none !important; }

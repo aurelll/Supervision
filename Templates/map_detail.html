@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Carte Zabbix - {{ zbx_map.name }}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            background-color: #eee;
+            font-family: Arial, sans-serif;
+        }
+
+        .custom-header {
+            background-color: #4a4a4a;
+            color: white;
+            padding: 1em;
+            display: flex;
+            align-items: center;
+        }
+
+        .custom-header img.logo {
+            height: 30px;
+            margin-right: 1em;
+        }
+
+        .map-container {
+            position: relative;
+            width: 100%;
+            height: calc(100vh - 60px);
+            background-color: #ccc;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .map-background {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: {{ zbx_map.width }}px;
+            height: {{ zbx_map.height }}px;
+            z-index: 0;
+        }
+
+        svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: {{ zbx_map.width }}px;
+            height: {{ zbx_map.height }}px;
+            z-index: 1;
+        }
+    </style>
+</head>
+<body>
+<header class="custom-header">
+    <img src="/static/vossloh_logo.png" alt="Logo" class="logo">
+    <h1>{{ zbx_map.name }}</h1>
+</header>
+
+<div class="map-container">
+    {% if image_url %}
+        <img src="{{ image_url }}" alt="Fond de carte" class="map-background">
+    {% endif %}
+
+    <svg viewBox="0 0 {{ zbx_map.width }} {{ zbx_map.height }}">
+        {% for el in selements %}
+            {% set cx = el.x | int + (el.width | int // 2) %}
+            {% set cy = el.y | int + (el.height | int // 2) %}
+            <circle cx="{{ cx }}" cy="{{ cy }}" r="15" fill="#3498db" stroke="black" stroke-width="1"/>
+            <text x="{{ cx + 20 }}" y="{{ cy + 5 }}" fill="#000" font-size="14" font-family="Arial, sans-serif">
+                {{ el.label or el.elementname }}
+            </text>
+        {% endfor %}
+    </svg>
+</div>
+
+</body>
+</html>

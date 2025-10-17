@@ -1,0 +1,303 @@
+from fastapi import FastAPI, Request, Path
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from fastapi.staticfiles import StaticFiles
+
+import json
+from collections import defaultdict
+from datetime import datetime
+
+from zabbix_map import get_map_details
+from zabbix_api import zabbix_request
+
+app = FastAPI()
+app.mount("/static", StaticFiles(directory="static"), name="static")
+templates = Jinja2Templates(directory="templates")
+
+# IDs des maps Zabbix à faire défiler
+MAP_IDS = [3, 10, 11, 12, 13, 14, 15, 16, 18]
+
+
+# —————————————
+# Routes de debug
+# —————————————
+
+@app.get("/test/list_some", response_class=HTMLResponse)
+async def test_list_some(request: Request):
+    data = zabbix_request("item.get", {
+        "output": ["itemid", "hostid", "key_"],
+        "limit": 50
+    })
+    lines = [f"Host {i['hostid']} → {i['key_']}" for i in data]
+    return HTMLResponse("<pre>" + "\n".join(lines) + "</pre>")
+
+
+@app.get("/test/agent_pused", response_class=HTMLResponse)
+async def test_agent_pused(request: Request):
+    data = zabbix_request("item.get", {
+        "output": ["hostid", "itemid", "key_"],
+        "search": {"key_": "*pused*"},
+        "searchByAny": True,
+        "searchWildcardsEnabled": True,
+        "limit": 1000
+    })
+    lines = [f"Host {i['hostid']} → {i['key_']}" for i in data]
+    return HTMLResponse("<pre>" + "\n".join(lines) + "</pre>")
+
+
+@app.get("/test/fs_items/{hostid}", response_class=HTMLResponse)
+async def test_fs_items(request: Request, hostid: int):
+    data = zabbix_request("item.get", {
+        "hostids": [hostid],
+        "output": ["hostid", "itemid", "key_", "lastvalue"],
+        "search": {"key_": "vfs.fs.dependent.size"},
+        "searchByAny": True,
+        "searchWildcardsEnabled": True,
+        "limit": 200
+    })
+    if not data:
+        return HTMLResponse(f"<pre>Aucun item LLD 'vfs.fs.dependent.size' trouvé pour l'hôte {hostid}.</pre>")
+    lines = [
+        f"{i['hostid']} | {i['itemid']} | {i['key_']} | {i.get('lastvalue','')}"
+        for i in data
+    ]
+    return HTMLResponse("<pre>" + "\n".join(lines) + "</pre>")
+
+
+# —————————————
+# Affichage cartes Google Maps (Zabbix)
+# —————————————
+
+@app.get("/map/google/rotate", response_class=HTMLResponse)
+async def rotate_google_maps(request: Request):
+    return templates.TemplateResponse("rotate_maps.html", {
+        "request": request,
+        "map_ids": MAP_IDS
+    })
+
+
+@app.get("/map/google/{map_id}", response_class=HTMLResponse)
+async def show_google_map(request: Request, map_id: int = Path(...)):
+    zbx_map = get_map_details(map_id)
+
+    grouped = defaultdict(lambda: {"lat": None, "lng": None, "count": 0})
+    all_ids = set()
+    selem_map = {}
+    for el in zbx_map.get("selements", []):
+        sid = el["selementid"]
+        for e in el.get("elements", []):
+            hid = e.get("hostid")
+            if hid:
+                hid = int(hid)
+                all_ids.add(hid)
+                selem_map[sid] = hid
+                break
+
+    triggers = zabbix_request("trigger.get", {
+        "output": ["triggerid", "priority"],
+        "only_true": 1,
+        "filter": {"value": 1},
+        "selectHosts": ["hostid"],
+        "hostids": list(all_ids)
+    })
+    severity = {}
+    for t in triggers:
+        for h in t.get("hosts", []):
+            hid = int(h["hostid"])
+            pr  = int(t.get("priority", 0))
+            severity[hid] = max(severity.get(hid, 0), pr)
+
+    hosts = zabbix_request("host.get", {
+        "output": ["hostid", "name"],
+        "selectInventory": ["location_lat", "location_lon"],
+        "hostids": list(all_ids)
+    })
+    coords = {}
+    names  = {}
+    offset = defaultdict(int)
+    for h in hosts:
+        hid = int(h["hostid"])
+        names[hid] = h.get("name") or str(hid)
+        inv = h.get("inventory", {})
+        try:
+            lat = float(inv.get("location_lat"))
+            lng = float(inv.get("location_lon"))
+        except (TypeError, ValueError):
+            continue
+
+        key = f"{lat:.6f},{lng:.6f}"
+        off = offset[key] * 0.0001
+        offset[key] += 1
+        lat += off; lng += off
+
+        coords[hid] = {"lat": lat, "lng": lng}
+        grouped[key]["lat"]   = lat
+        grouped[key]["lng"]   = lng
+        grouped[key]["count"] += 1
+
+    if coords:
+        lats = [c["lat"] for c in coords.values()]
+        lngs = [c["lng"] for c in coords.values()]
+        bounds = {
+            "min_lat": min(lats), "max_lat": max(lats),
+            "min_lng": min(lngs), "max_lng": max(lngs)
+        }
+    else:
+        bounds = {
+            "min_lat":  90.0, "max_lat": -90.0,
+            "min_lng": 180.0, "max_lng": -180.0
+        }
+
+    lines = []
+    zbx_lat, zbx_lng = 48.894302, 2.175452
+    for hid, c in coords.items():
+        p = severity.get(hid, 0)
+        col = "#FF0000" if p == 5 else ("#FFA500" if p == 4 else "#00FF00")
+        lines.append({"from": {"lat": zbx_lat, "lng": zbx_lng}, "to": c, "color": col})
+
+    for l in zbx_map.get("links", []):
+        f = selem_map.get(l["selementid1"])
+        t = selem_map.get(l["selementid2"])
+        if not f or not t:
+            continue
+        c1, c2 = coords.get(f), coords.get(t)
+        if not c1 or not c2:
+            continue
+        if c1 == c2:
+            c2 = {"lat": c2["lat"] + 0.00015, "lng": c2["lng"] + 0.00015}
+        p1, p2 = severity.get(f, 0), severity.get(t, 0)
+        col = "#FF0000" if p1 == 5 or p2 == 5 else ("#FFA500" if p1 == 4 or p2 == 4 else "#00FF00")
+        lines.append({"from": c1, "to": c2, "color": col})
+
+    return templates.TemplateResponse("map_zabbix.html", {
+        "request":          request,
+        "locations_json":   json.dumps(list(grouped.values())),
+        "bounds_json":      json.dumps(bounds),
+        "lines_json":       json.dumps(lines),
+        "host_names_json":  json.dumps(names),
+        "host_coords_json": json.dumps(coords),
+    })
+
+
+# —————————————
+# Disques résumé VM + ESX
+# —————————————
+
+# TEST
+
+@app.get("/test/hypervisor_debug", response_class=HTMLResponse)
+async def hypervisor_debug(request: Request):
+    # 1) Template
+    tmpl = zabbix_request("template.get", {
+        "filter": {"host": ["VMware Hypervisor"]},
+        "output": ["templateid", "host"]
+    })
+    # 2) Si on a un templateid, on récupère la liste des hôtes liés
+    hyper_ids = []
+    if tmpl:
+        tpl_id = tmpl[0]["templateid"]
+        hosts_h = zabbix_request("host.get", {
+            "templateids": [tpl_id],
+            "output": ["hostid", "name"]
+        })
+        hyper_ids = hosts_h
+
+    # Affiche le tout
+    content = {
+        "template.get": tmpl,
+        "hosts for that template": hyper_ids
+    }
+    return HTMLResponse("<pre>" + json.dumps(content, indent=2) + "</pre>")
+
+
+@app.get("/disks/summary", response_class=HTMLResponse)
+async def disks_summary(request: Request):
+    raw = zabbix_request("item.get", {
+        "output": ["hostid", "name", "lastvalue", "key_"],
+        "search": {"key_": "*pused*"},
+        "searchByAny": True,
+        "searchWildcardsEnabled": True,
+        "limit": 1000
+    })
+
+    # garder uniquement les clés se terminant par ",pused]"
+    fs = [i for i in raw if i["key_"].endswith(",pused]")]
+    fs.sort(key=lambda x: float(x.get("lastvalue", 0)), reverse=True)
+
+    # Top20 pour VM
+    vm_top = fs[:20]
+    vm_hids = list({int(i["hostid"]) for i in vm_top})
+    vm_hosts = zabbix_request("host.get", {"output": ["hostid", "name"], "hostids": vm_hids})
+    vm_names = {int(h["hostid"]): h["name"] for h in vm_hosts}
+
+    vm_disks = []
+    for i in vm_top:
+        v = float(i["lastvalue"] or 0)
+        lvl = "critical" if v >= 90 else ("warning" if v >= 70 else "low")
+        vm_disks.append({
+            "label": f"{vm_names.get(int(i['hostid']), 'Inconnu')} – {i['name']}",
+            "value": round(v, 1),
+            "level": lvl
+        })
+
+    # ───────────────────────────────────────────────
+    # ESX : on récupère le TEMPLATE "VMware Hypervisor" (nom exact)
+    # ───────────────────────────────────────────────
+    tmpl = zabbix_request("template.get", {
+        "filter": {"host": ["VMware Hypervisor"]},
+        "output": ["templateid"]
+    })
+    if not tmpl:
+        hyper_ids = []
+    else:
+        tpl_id = tmpl[0]["templateid"]
+        hosts_hyper = zabbix_request("host.get", {
+            "templateids": [tpl_id],
+            "output": ["hostid"]
+        })
+        hyper_ids = [int(h["hostid"]) for h in hosts_hyper]
+
+    esx_map = defaultdict(list)
+    for item in raw:
+        hid = int(item["hostid"])
+        if hid in hyper_ids and item["key_"].endswith(",pused]"):
+            esx_map[hid].append(float(item.get("lastvalue") or 0))
+
+    hosts2 = zabbix_request("host.get", {
+        "output": ["hostid", "name"],
+        "hostids": list(esx_map.keys())
+    })
+    names2 = {int(h["hostid"]): h["name"] for h in hosts2}
+
+    esx_disks = []
+    grad      = []
+    cur       = 0.0
+    for hid, vals in esx_map.items():
+        avg = round(sum(vals) / len(vals), 1)
+        esx_disks.append({"label": names2.get(hid, str(hid)), "value": avg})
+        col = "#f44336" if avg >= 90 else ("#ff9800" if avg >= 70 else "#4caf50")
+        grad.append(f"{col} {cur}% {cur+avg}%")
+        cur += avg
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    return templates.TemplateResponse("disks_summary.html", {
+        "request":      request,
+        "vm_disks":     vm_disks,
+        "esx_disks":    esx_disks,
+        "esx_gradient": ", ".join(grad),
+        "esx_avg":      round(sum(d["value"] for d in esx_disks) / len(esx_disks), 1) if esx_disks else 0,
+        "now":          now,
+    })
+
+
+# —————————————
+# Rotation finale : cartes Zabbix puis résumé disques
+# —————————————
+
+@app.get("/rotation/full", response_class=HTMLResponse)
+async def rotation_full(request: Request):
+    return templates.TemplateResponse("rotation_full.html", {
+        "request": request,
+        "map_ids": MAP_IDS
+    })
